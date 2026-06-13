@@ -1,0 +1,1461 @@
+const {
+  Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell,
+  Header, Footer, AlignmentType, HeadingLevel, BorderStyle, WidthType,
+  ShadingType, VerticalAlign, PageNumber, PageBreak, LevelFormat,
+  TableOfContents
+} = require('docx');
+const fs = require('fs');
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+const GREEN = "1F6B35";
+const LIGHT_GREEN = "E8F5E9";
+const MED_GREEN = "C8E6C9";
+const DARK_GREEN = "145A26";
+const HEADER_BG = "2E7D32";
+const ACCENT = "F57F17";
+const LIGHT_GRAY = "F5F5F5";
+const BORDER_COLOR = "BDBDBD";
+
+const cellBorder = (color = BORDER_COLOR) => ({
+  top: { style: BorderStyle.SINGLE, size: 4, color },
+  bottom: { style: BorderStyle.SINGLE, size: 4, color },
+  left: { style: BorderStyle.SINGLE, size: 4, color },
+  right: { style: BorderStyle.SINGLE, size: 4, color },
+});
+
+function th(text, width, opts = {}) {
+  return new TableCell({
+    borders: cellBorder(HEADER_BG),
+    width: { size: width, type: WidthType.DXA },
+    shading: { fill: HEADER_BG, type: ShadingType.CLEAR },
+    margins: { top: 80, bottom: 80, left: 120, right: 120 },
+    verticalAlign: VerticalAlign.CENTER,
+    children: [new Paragraph({
+      children: [new TextRun({ text, bold: true, color: "FFFFFF", size: 18, font: "Arial" })],
+      alignment: AlignmentType.CENTER,
+    })],
+    ...opts,
+  });
+}
+
+function td(text, width, opts = {}) {
+  return new TableCell({
+    borders: cellBorder(),
+    width: { size: width, type: WidthType.DXA },
+    shading: { fill: LIGHT_GRAY, type: ShadingType.CLEAR },
+    margins: { top: 60, bottom: 60, left: 100, right: 100 },
+    children: [new Paragraph({
+      children: [new TextRun({ text: String(text || ""), size: 18, font: "Arial" })],
+    })],
+    ...opts,
+  });
+}
+
+function tdBold(text, width) {
+  return new TableCell({
+    borders: cellBorder(),
+    width: { size: width, type: WidthType.DXA },
+    shading: { fill: MED_GREEN, type: ShadingType.CLEAR },
+    margins: { top: 60, bottom: 60, left: 100, right: 100 },
+    children: [new Paragraph({
+      children: [new TextRun({ text: String(text || ""), bold: true, size: 18, font: "Arial" })],
+    })],
+  });
+}
+
+function h1(text) {
+  return new Paragraph({
+    heading: HeadingLevel.HEADING_1,
+    children: [new TextRun({ text, bold: true, font: "Arial", size: 36, color: DARK_GREEN })],
+    spacing: { before: 360, after: 180 },
+    border: { bottom: { style: BorderStyle.SINGLE, size: 8, color: GREEN, space: 4 } },
+  });
+}
+
+function h2(text) {
+  return new Paragraph({
+    heading: HeadingLevel.HEADING_2,
+    children: [new TextRun({ text, bold: true, font: "Arial", size: 28, color: GREEN })],
+    spacing: { before: 240, after: 120 },
+  });
+}
+
+function h3(text) {
+  return new Paragraph({
+    heading: HeadingLevel.HEADING_3,
+    children: [new TextRun({ text, bold: true, font: "Arial", size: 24, color: DARK_GREEN })],
+    spacing: { before: 180, after: 80 },
+  });
+}
+
+function para(text, opts = {}) {
+  return new Paragraph({
+    children: [new TextRun({ text, font: "Arial", size: 20, ...opts })],
+    spacing: { before: 60, after: 80 },
+  });
+}
+
+function note(text) {
+  return new Paragraph({
+    children: [new TextRun({ text: "ℹ  " + text, font: "Arial", size: 18, italics: true, color: "5D4037" })],
+    spacing: { before: 80, after: 80 },
+    indent: { left: 360 },
+  });
+}
+
+function bullet(text) {
+  return new Paragraph({
+    numbering: { reference: "bullets", level: 0 },
+    children: [new TextRun({ text, font: "Arial", size: 20 })],
+    spacing: { before: 40, after: 40 },
+  });
+}
+
+function spacer(n = 1) {
+  return [...Array(n)].map(() => new Paragraph({ children: [new TextRun("")], spacing: { before: 40, after: 40 } }));
+}
+
+function pageBreak() {
+  return new Paragraph({ children: [new PageBreak()] });
+}
+
+// ── simple 2-col info table ───────────────────────────────────────────────────
+function infoTable(rows) {
+  return new Table({
+    width: { size: 9360, type: WidthType.DXA },
+    columnWidths: [3000, 6360],
+    rows: rows.map(([k, v]) => new TableRow({
+      children: [
+        new TableCell({
+          borders: cellBorder(),
+          width: { size: 3000, type: WidthType.DXA },
+          shading: { fill: MED_GREEN, type: ShadingType.CLEAR },
+          margins: { top: 60, bottom: 60, left: 100, right: 100 },
+          children: [new Paragraph({ children: [new TextRun({ text: k, bold: true, size: 18, font: "Arial" })] })],
+        }),
+        new TableCell({
+          borders: cellBorder(),
+          width: { size: 6360, type: WidthType.DXA },
+          shading: { fill: LIGHT_GRAY, type: ShadingType.CLEAR },
+          margins: { top: 60, bottom: 60, left: 100, right: 100 },
+          children: [new Paragraph({ children: [new TextRun({ text: v, size: 18, font: "Arial" })] })],
+        }),
+      ],
+    })),
+  });
+}
+
+// ── field table: [Field, Description, Type] ──────────────────────────────────
+function fieldTable(rows, widths = [2500, 4860, 2000]) {
+  const total = widths.reduce((a, b) => a + b, 0);
+  const header = new TableRow({
+    tableHeader: true,
+    children: [
+      th("Field Name", widths[0]),
+      th("Description", widths[1]),
+      th("Type / Source", widths[2]),
+    ],
+  });
+  const dataRows = rows.map((r, i) => new TableRow({
+    children: r.map((cell, ci) => new TableCell({
+      borders: cellBorder(),
+      width: { size: widths[ci] || 2000, type: WidthType.DXA },
+      shading: { fill: i % 2 === 0 ? "FFFFFF" : LIGHT_GRAY, type: ShadingType.CLEAR },
+      margins: { top: 60, bottom: 60, left: 100, right: 100 },
+      children: [new Paragraph({ children: [new TextRun({ text: String(cell || ""), size: 18, font: "Arial" })] })],
+    })),
+  }));
+  return new Table({
+    width: { size: total, type: WidthType.DXA },
+    columnWidths: widths,
+    rows: [header, ...dataRows],
+  });
+}
+
+// ── generic multi-col header table ──────────────────────────────────────────
+function multiTable(headers, rows, widths) {
+  const total = widths.reduce((a, b) => a + b, 0);
+  const headerRow = new TableRow({
+    tableHeader: true,
+    children: headers.map((h, i) => th(h, widths[i])),
+  });
+  const dataRows = rows.map((r, ri) => new TableRow({
+    children: r.map((cell, ci) => new TableCell({
+      borders: cellBorder(),
+      width: { size: widths[ci] || 1500, type: WidthType.DXA },
+      shading: { fill: ri % 2 === 0 ? "FFFFFF" : LIGHT_GRAY, type: ShadingType.CLEAR },
+      margins: { top: 60, bottom: 60, left: 100, right: 100 },
+      children: [new Paragraph({ children: [new TextRun({ text: String(cell || ""), size: 18, font: "Arial" })] })],
+    })),
+  }));
+  return new Table({
+    width: { size: total, type: WidthType.DXA },
+    columnWidths: widths,
+    rows: [headerRow, ...dataRows],
+  });
+}
+
+// ── DOCUMENT ─────────────────────────────────────────────────────────────────
+const doc = new Document({
+  numbering: {
+    config: [
+      {
+        reference: "bullets",
+        levels: [{
+          level: 0, format: LevelFormat.BULLET, text: "\u2022", alignment: AlignmentType.LEFT,
+          style: { paragraph: { indent: { left: 720, hanging: 360 } } },
+        }],
+      },
+    ],
+  },
+  styles: {
+    default: {
+      document: { run: { font: "Arial", size: 20 } },
+    },
+    paragraphStyles: [
+      {
+        id: "Heading1", name: "Heading 1", basedOn: "Normal", next: "Normal", quickFormat: true,
+        run: { size: 36, bold: true, font: "Arial", color: DARK_GREEN },
+        paragraph: { spacing: { before: 360, after: 180 }, outlineLevel: 0 },
+      },
+      {
+        id: "Heading2", name: "Heading 2", basedOn: "Normal", next: "Normal", quickFormat: true,
+        run: { size: 28, bold: true, font: "Arial", color: GREEN },
+        paragraph: { spacing: { before: 240, after: 120 }, outlineLevel: 1 },
+      },
+      {
+        id: "Heading3", name: "Heading 3", basedOn: "Normal", next: "Normal", quickFormat: true,
+        run: { size: 24, bold: true, font: "Arial", color: DARK_GREEN },
+        paragraph: { spacing: { before: 180, after: 80 }, outlineLevel: 2 },
+      },
+    ],
+  },
+  sections: [
+    // ══════════════════════════════════════════════════════════
+    // COVER PAGE
+    // ══════════════════════════════════════════════════════════
+    {
+      properties: {
+        page: {
+          size: { width: 12240, height: 15840 },
+          margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 },
+        },
+      },
+      children: [
+        ...spacer(4),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: "AUSTRO CARBON PRIVATE LIMITED", bold: true, size: 48, font: "Arial", color: DARK_GREEN })],
+          spacing: { before: 0, after: 200 },
+        }),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: "A Manufacturer & Exporter of Coconut Activated Carbon", size: 24, font: "Arial", color: GREEN, italics: true })],
+          spacing: { before: 0, after: 600 },
+        }),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          border: {
+            top: { style: BorderStyle.THICK, size: 10, color: GREEN },
+            bottom: { style: BorderStyle.THICK, size: 10, color: GREEN },
+          },
+          children: [new TextRun({ text: "ERP SYSTEM — COMPLETE PROJECT DOCUMENTATION", bold: true, size: 40, font: "Arial", color: HEADER_BG })],
+          spacing: { before: 200, after: 200 },
+        }),
+        ...spacer(1),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: "Production • Quality Control • Inventory • Dispatch • HR & Analytics", size: 24, font: "Arial", color: "555555", italics: true })],
+          spacing: { before: 0, after: 600 },
+        }),
+        ...spacer(3),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: "Nattathi P.O, Sawyerpuram, Thoothukudi – 628 751", size: 20, font: "Arial", color: "444444" })],
+        }),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: "www.austrocarbon.net  |  md@austrocarbon.net", size: 20, font: "Arial", color: "444444" })],
+        }),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: "Mob: +91 98430 33140, +91 95855 36175", size: 20, font: "Arial", color: "444444" })],
+        }),
+        ...spacer(2),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text: "Version 3.0  |  May 2026  |  CONFIDENTIAL", bold: true, size: 20, font: "Arial", color: GREEN })],
+        }),
+        pageBreak(),
+      ],
+    },
+
+    // ══════════════════════════════════════════════════════════
+    // MAIN BODY
+    // ══════════════════════════════════════════════════════════
+    {
+      properties: {
+        page: {
+          size: { width: 12240, height: 15840 },
+          margin: { top: 1080, right: 1080, bottom: 1080, left: 1080 },
+        },
+      },
+      headers: {
+        default: new Header({
+          children: [
+            new Paragraph({
+              children: [
+                new TextRun({ text: "AUSTRO CARBON PRIVATE LIMITED  |  ERP System Documentation  v3.0", size: 16, font: "Arial", color: "888888" }),
+              ],
+              border: { bottom: { style: BorderStyle.SINGLE, size: 4, color: GREEN, space: 4 } },
+            }),
+          ],
+        }),
+      },
+      footers: {
+        default: new Footer({
+          children: [
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              children: [
+                new TextRun({ text: "Page ", size: 16, font: "Arial", color: "888888" }),
+                new TextRun({ children: [PageNumber.CURRENT], size: 16, font: "Arial", color: "888888" }),
+                new TextRun({ text: " of ", size: 16, font: "Arial", color: "888888" }),
+                new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 16, font: "Arial", color: "888888" }),
+                new TextRun({ text: "  |  Austro Carbon Pvt Ltd  |  Confidential", size: 16, font: "Arial", color: "888888" }),
+              ],
+              border: { top: { style: BorderStyle.SINGLE, size: 4, color: GREEN, space: 4 } },
+            }),
+          ],
+        }),
+      },
+      children: [
+
+        // ── 1. INTRODUCTION ──────────────────────────────────
+        h1("1. Introduction"),
+        h2("1.1 Project Overview"),
+        infoTable([
+          ["Project Name", "Austro Carbon ERP – Production & Quality Management System"],
+          ["Company", "Austro Carbon Private Limited (AUSBON Brand)"],
+          ["Location", "No.4/126, Nattathi to Meenakshipatty Road, Nattathi P.O, Sawyerpuram, Thoothukudi – 628 751"],
+          ["Product", "Coconut Shell Based Granular Activated Carbon (GAC)"],
+          ["Version", "3.0"],
+          ["Prepared", "May 2026"],
+          ["Website", "www.austrocarbon.net"],
+        ]),
+        ...spacer(1),
+        h2("1.2 Project Objective"),
+        para("The Austro Carbon ERP System is a centralized enterprise platform designed to automate and digitize the entire coconut shell activated carbon production lifecycle — from raw material GRN entry, kiln processing, quality lab testing, destone grading, granulation/activation, packaging, and dispatch. The system replaces every manual register with structured digital forms, QR/barcode tracking, and real-time dashboards."),
+        h2("1.3 Production Process at a Glance"),
+        multiTable(
+          ["Step", "Process Name", "Description"],
+          [
+            ["1", "Raw Material Procurement", "Coconut shells received from suppliers. GRN entry with lot number, bag-wise weight."],
+            ["2", "Kiln Carbonization", "Shells fed into rotary kilns (Kiln I & II). 3 shifts/day. Charcoal produced."],
+            ["3", "Re-Rotation Logic", "~10% shells may not carbonize. Auto carry-forward to next cycle (e.g., 1000 kg received → 900 kg proceeds, 100 kg re-rotated)."],
+            ["4", "Destone Process", "Ex-Kiln charcoal separated from stone, sand, dust. Grade assigned (8x10, 6x11, 10x20 etc.)."],
+            ["5", "Charcoal Lab Test", "Chemist tests PSD, MC, AD, CTC, Ash, BPH, pH, IV per bag."],
+            ["6", "Granulation / Activation", "Charcoal activated. Bag-wise output weight recorded per shift."],
+            ["7", "GAC Final Lab Test", "Final product tested: PSD, Moisture, AD, Iodine, Ash, pH per bag."],
+            ["8", "QC Approval & Bag Tagging", "QC-approved bags get QR code + barcode tag (orange/yellow card)."],
+            ["9", "Inventory & Dispatch", "Grade-wise stock. Container-wise lot dispatch to export customers."],
+            ["10", "Certificate of Analysis (CoA)", "Auto-generated PDF per lot/container with test results and seal."],
+          ],
+          [600, 2500, 6260]
+        ),
+        ...spacer(1),
+
+        // ── 2. USER ROLES ──────────────────────────────────────
+        pageBreak(),
+        h1("2. User Roles & Access Levels"),
+        multiTable(
+          ["Role", "Responsibilities", "Key Modules"],
+          [
+            ["Super Admin", "Full system administration, master config, user creation", "All Modules"],
+            ["Plant Manager", "Production oversight, reports, approvals", "Kiln Log, GRN, Reports, Dispatch"],
+            ["Kiln Incharge", "Shift-wise kiln parameter entry, feed/discharge logging", "Kiln Log, Feed Details, Discharge"],
+            ["Chemist / QC", "Lab test entry, QC verification, CoA generation", "Lab Test, QC Entry, CoA"],
+            ["Destone Operator", "Destone report entry per kiln and shift", "Destone Module"],
+            ["Granulation Operator", "Bag-wise weight entry, granulation output", "Granulation Report"],
+            ["Store Manager", "Raw material GRN, finished goods inventory", "GRN, Inventory, Dispatch"],
+            ["Supervisor", "Shift supervision, attendance, daily reports", "Shift Reports, Attendance"],
+            ["Sales / Export", "Lot dispatch, customer CoA, container tracking", "Dispatch, CoA, Export"],
+            ["HR Manager", "Employee, attendance, payroll management", "HR Modules"],
+          ],
+          [2000, 4200, 3160]
+        ),
+        ...spacer(1),
+
+        // ── 3. SYSTEM MODULES OVERVIEW ─────────────────────────
+        pageBreak(),
+        h1("3. Complete ERP Module Overview"),
+        h2("3.1 Production Modules"),
+        multiTable(
+          ["#", "Module Name", "Description"],
+          [
+            ["1", "GRN – Raw Material Receipt", "Coconut shell receipt, lot auto-number, vehicle & supplier tracking. Bag-wise weight table entry. QR code on lot."],
+            ["2", "Kiln Log Management", "Shift-wise process parameters (T1–T4, steam, damper, feed rate, DSCG) every 30 min for Kiln I & II."],
+            ["3", "Feed & Discharge Management", "Lot/bag/qty feed details. Discharge bag time IN/OUT, weight, MBD, CTC. Auto yield %."],
+            ["4", "Destone Management", "Grade-wise charcoal/stone/sand/dust separation per kiln, shift. Input vs output weight. Grade assignment."],
+            ["5", "Granulation Report", "Bag-wise activation output weight per shift. Lot mapping. Sample time. QC column. Auto total."],
+            ["6", "Re-Rotation / Carry-Forward", "Tracks shells not fully carbonized. Auto-adds to next entry cycle. Full history."],
+            ["7", "Activation Process Log", "Activation kiln temperature zones, steam, feed rate, DSCG per shift."],
+          ],
+          [400, 2500, 6460]
+        ),
+        ...spacer(1),
+        h2("3.2 Quality Control Modules"),
+        multiTable(
+          ["#", "Module Name", "Description"],
+          [
+            ["8", "Charcoal Lab Test", "Post-kiln/destone: PSD (+3, 3x10, 10x30, -30), MC, AD, CTC, Ash, Sand, BPH, pH, IV per bag by chemist."],
+            ["9", "GAC Final Lab Test", "Final product: PSD (+10, 10x20, -20), Moisture, AD, Iodine, Ash, pH. Spec vs result auto-comparison."],
+            ["10", "Certificate of Analysis (CoA)", "Auto-generate CoA from lab data. Bag-wise table. PDF with letterhead, seal, signatures. Lot/container linked."],
+            ["11", "QC Dashboard", "Real-time quality trend charts, out-of-spec alerts, chemist-wise summary."],
+            ["12", "Sample Tracking", "Sample bag time, QC signature, chemist name alongside granulation output."],
+          ],
+          [400, 2500, 6460]
+        ),
+        ...spacer(1),
+        h2("3.3 Inventory & Dispatch Modules"),
+        multiTable(
+          ["#", "Module Name", "Description"],
+          [
+            ["13", "Finished Goods Inventory", "Grade-wise, lot-wise real-time stock. Auto-updated from QC-approved bags. Dispatch deduction."],
+            ["14", "QR Code & Bag Tag Generation", "Auto-generate bag tags with QR code + 1D barcode: Date, Lot No, Bag No, Bag Wt, Grade, Kiln, Shift."],
+            ["15", "Dispatch & Export Management", "Container-wise lot dispatch. Customer, vessel, quantity. Auto packing list + CoA."],
+            ["16", "Lot Traceability", "End-to-end trace: raw shell GRN → kiln → destone → granulation → lab → dispatch container."],
+          ],
+          [400, 2500, 6460]
+        ),
+        ...spacer(1),
+        h2("3.4 HR & Administration Modules"),
+        multiTable(
+          ["#", "Module Name", "Description"],
+          [
+            ["17", "Employee Management", "Employee profiles, departments, designations, contact details, joining date."],
+            ["18", "Attendance & Shift", "Shift-wise attendance (A/B/C), check-in/out, overtime tracking."],
+            ["19", "Leave Management", "Leave application, approval workflow, leave balance tracking."],
+            ["20", "Payroll Management", "Monthly salary, deductions, PF/ESI, payslip generation."],
+            ["21", "Asset Management", "Equipment and tool allocation and tracking per department."],
+          ],
+          [400, 2500, 6460]
+        ),
+        ...spacer(1),
+        h2("3.5 Reports & Analytics Modules"),
+        multiTable(
+          ["#", "Module Name", "Description"],
+          [
+            ["22", "Production Reports", "Daily/monthly output, yield %, kiln-wise performance."],
+            ["23", "Quality Reports", "Batch-wise quality trends, chemist-wise test summary, out-of-spec history."],
+            ["24", "Inventory Reports", "Stock position, grade-wise availability, movement history."],
+            ["25", "Dispatch Reports", "Customer-wise, period-wise dispatch and export summary."],
+            ["26", "Dashboard & Analytics", "KPI dashboard: today's production, yield %, pending QC, finished stock."],
+            ["27", "Re-Rotation Reports", "Monthly carry-forward summary, re-rotation lot history."],
+          ],
+          [400, 2500, 6460]
+        ),
+        ...spacer(1),
+        h2("3.6 System Administration Modules"),
+        multiTable(
+          ["#", "Module Name", "Description"],
+          [
+            ["28", "Master Configuration", "Grade, kiln, shift, customer, supplier, quality parameter, lot format masters."],
+            ["29", "User & Role Management", "Role-based access, user creation, module-level permissions."],
+            ["30", "Notification & Alerts", "Out-of-spec alerts, pending approvals, shift reminders, email/SMS."],
+            ["31", "Document Management", "CoA, test reports, compliance documents — storage and retrieval."],
+            ["32", "Audit Log", "All system activity tracking for full traceability and compliance."],
+          ],
+          [400, 2500, 6460]
+        ),
+        ...spacer(1),
+
+        // ── 4. PRODUCTION WORKFLOW ─────────────────────────────
+        pageBreak(),
+        h1("4. Complete Production Workflow"),
+        note("This workflow maps to every physical process at the Austro Carbon plant floor, replacing every manual register and log book."),
+        ...spacer(1),
+        multiTable(
+          ["Step", "Process", "ERP Action", "Document / Tag"],
+          [
+            ["1", "Coconut Shell Procurement", "Supplier selected, vehicle number recorded, GRN lot auto-assigned (e.g., GTRN-103)", "GRN Entry Form"],
+            ["2", "Raw Material GRN Entry", "Bag-wise weight table filled digitally. Total auto-calculated. Stock updated.", "GRN Bag Tag (QR Code)"],
+            ["3", "Re-Rotation Calculation", "Unprocessed bags (e.g., 100 kg of 1000 kg) auto-carried to next cycle. Balance shown as available stock.", "Re-Rotation Report"],
+            ["4", "Kiln Feed Loading", "Lots assigned to Kiln I or II. Shift-wise feed bag details (lot/bag/qty) recorded in digital table.", "Feed Detail Table"],
+            ["5", "Kiln Process Parameters", "T1–T4 temps, steam pressure, boiler, feed rate, DSCG rate logged every 30–60 min per shift.", "Kiln Log Register"],
+            ["6", "Discharge Bag Recording", "Bag number, time IN/OUT, bag weight, MBD, CTC recorded. Last bag tracked.", "Discharge Bag Table"],
+            ["7", "Yield Calculation", "Auto-computed: Total Input vs Output → Yield % per shift and full day.", "Yield Summary"],
+            ["8", "Destone Process", "Ex-Kiln bags de-stoned: stone, sand, dust removed. Input vs output weight recorded per kiln per shift.", "Destone Report"],
+            ["9", "Grade Assignment", "Output bags assigned final grade: 8x10, 6x11, 10x20, 4x8, 6x13 etc. based on CTC/PSD.", "Grade Tag"],
+            ["10", "Granulation / Activation", "Bag-wise output weights recorded per shift. Sample bag and QC time logged.", "Granulation Register"],
+            ["11", "Charcoal Lab Test", "Chemist enters PSD, MC, AD, CTC, Ash, BPH, pH, IV per bag (Kiln I / Kiln II).", "Lab Test Register"],
+            ["12", "GAC Final Lab Test", "Chemist enters PSD, Moisture, AD, Iodine, Ash, pH per bag for export CoA.", "GAC Test Register"],
+            ["13", "QC Review & Approval", "Out-of-spec bags flagged. Approved bags move to finished goods inventory.", "QC Approval Form"],
+            ["14", "QR Code + Bag Tag Print", "Auto-print tag: Date, Lot No, Bag No, Bag Wt, Grade, Kiln, Shift + QR Code + Barcode.", "Bag Tag (Orange/Yellow)"],
+            ["15", "Finished Goods Inventory", "Grade-wise, lot-wise stock auto-updated from QC-approved bags.", "Inventory Dashboard"],
+            ["16", "Dispatch / Export", "Container No., customer, qty, lots assigned for shipment.", "Dispatch Note"],
+            ["17", "Certificate of Analysis", "Auto-generated per lot/container from lab test data. PDF with seal and signature.", "CoA Document"],
+          ],
+          [400, 2200, 4500, 2260]
+        ),
+        ...spacer(1),
+        h2("4.1 Re-Rotation Logic Detail"),
+        note("From physical process: 1000 kg coconut shells received. ~100 kg not fully carbonized (incomplete boiling within 1–28 day cycle) → goes to re-rotation. 900 kg proceeds to current production. The 100 kg is auto-added to the next cycle. If next month 1000 kg arrives, system shows 1100 kg available."),
+        multiTable(
+          ["Parameter", "Value / Rule"],
+          [
+            ["Cycle Duration", "1 to 28 days"],
+            ["Re-rotation Trigger", "Shells not fully carbonized at end of cycle"],
+            ["Carry-forward Formula", "Next Available = New GRN Receipt + Re-rotation Balance"],
+            ["Example", "Month 1: 1000 kg received, 100 kg re-rotated. Month 2: 1000 kg + 100 kg = 1100 kg available"],
+            ["Auto-Calculate", "System auto-adds previous re-rotation balance to new GRN total"],
+            ["Report", "Re-Rotation Report shows monthly carry-forward history and lot-wise balance"],
+          ],
+          [3500, 5860]
+        ),
+        ...spacer(1),
+
+        // ── 5. GRN MODULE ──────────────────────────────────────
+        pageBreak(),
+        h1("5. Module 1: GRN – Raw Material Receipt"),
+        h2("5.1 Overview"),
+        para("The GRN module handles the receipt of coconut shell raw material. Each delivery gets a unique lot number (e.g., GTRN-103, UTRN-104 from Image 1 & 2). Bag-wise weights are entered digitally, replacing the manual granulation report register. A QR code is generated for every lot upon GRN approval."),
+        h2("5.2 Workflow"),
+        bullet("Vehicle arrives with coconut shell bags"),
+        bullet("Supervisor creates new GRN entry (Lot No auto-assigned)"),
+        bullet("Vehicle number & supplier entered"),
+        bullet("Bag-wise weight table filled digitally (Bag No → Bag Wt)"),
+        bullet("Total weight auto-calculated"),
+        bullet("System adds previous re-rotation carry-forward to available stock"),
+        bullet("GRN approved → stock updated in Raw Material Inventory"),
+        bullet("Lot QR code + bag tags auto-generated for kiln feed tracking"),
+        ...spacer(1),
+        h2("5.3 GRN Entry Form Fields"),
+        fieldTable([
+          ["grn_id", "Auto-generated GRN ID (internal)", "Auto"],
+          ["lot_number", "Lot No: GTRN-103, GTRN-104, UTRN-104, ACPL-XXX", "Auto (Serial)"],
+          ["grn_date", "Date of receipt", "Date Picker"],
+          ["supervisor_name", "Supervisor on duty", "Dropdown (Employee Master)"],
+          ["vehicle_number", "Vehicle/lorry number", "Text"],
+          ["supplier_id", "Supplier reference", "Dropdown (Supplier Master)"],
+          ["source_location", "Where shells sourced from", "Text"],
+          ["no_of_bags_received", "Total bags received (filled auto from table)", "Auto-count"],
+          ["total_weight_kg", "Total weight in kg", "Auto-sum"],
+          ["rerotation_carry_kg", "Carry-forward balance from previous cycle", "Auto (from Re-Rotation module)"],
+          ["available_for_kiln_kg", "Net available: Total received + re-rotation carry", "Auto-calc"],
+          ["moisture_at_receipt", "Moisture % of incoming shell (if tested)", "Number"],
+          ["remarks", "Any remarks / rejection notes", "Textarea"],
+          ["grn_status", "Draft / Approved / Rejected", "Status Dropdown"],
+          ["approved_by", "Manager who approved", "Auto (login user)"],
+          ["approved_on", "Approval timestamp", "Auto"],
+        ]),
+        ...spacer(1),
+        h2("5.4 GRN Bag Detail Table (Digital Entry Form)"),
+        note("Operators type values directly into this editable table. Rows are added dynamically as needed. From Image 1 (GTRN-103): bags 46–75 entered by shift."),
+        multiTable(
+          ["Bag No", "Bag Weight (kg)", "Lot No", "Date", "Shift", "Remarks"],
+          [
+            ["46", "411", "GTRN-103", "18/05/26", "C", ""],
+            ["47", "404", "GTRN-103", "18/05/26", "C", ""],
+            ["48", "481", "GTRN-103", "18/05/26", "C", ""],
+            ["49", "448", "GTRN-103", "18/05/26", "C", ""],
+            ["50", "447", "GTRN-103", "18/05/26", "C", ""],
+            ["51", "509", "GTRN-103", "18/05/26", "C", ""],
+            ["52", "455", "GTRN-103", "19/05/26", "A", ""],
+            ["...", "...", "...", "...", "...", ""],
+            ["75", "361", "GTRN-103", "19/05/26", "A", ""],
+            ["TOTAL", "Auto-Sum", "", "", "", ""],
+          ],
+          [1000, 2000, 1800, 1500, 1000, 2460]
+        ),
+        ...spacer(1),
+        h2("5.5 QR Code Generation – GRN Lot"),
+        note("A QR code is auto-generated for each GRN lot upon approval. The QR encodes the lot URL for full traceability."),
+        multiTable(
+          ["QR Field", "Value Example"],
+          [
+            ["Lot No", "GTRN-103"],
+            ["Date", "18/05/2026"],
+            ["Supplier", "Supplier Name"],
+            ["Total Weight", "14,850 kg"],
+            ["Scan URL", "https://erp.austrocarbon.net/lot/GTRN-103"],
+          ],
+          [3000, 6360]
+        ),
+        ...spacer(1),
+
+        // ── 6. KILN LOG MODULE ─────────────────────────────────
+        pageBreak(),
+        h1("6. Module 2: Kiln Log Management"),
+        h2("6.1 Overview"),
+        para("The Kiln Log records all process parameters for Kiln I and Kiln II across three shifts (A, B, C). Process parameters observed from Image 4 (29/04/26, Austro Carbon Private Limited): T1 range 694–741°C, T2 range 880–919°C, T3 range 782–817°C, T4 range 746–772°C. Steam pressure 100/100. Damper 20/20/95. Boiler tube cleaning remarks noted. A QR code is generated per kiln shift log."),
+        h2("6.2 Workflow"),
+        bullet("Kiln Incharge opens the shift's kiln log entry for Kiln I or Kiln II"),
+        bullet("Process parameters entered every 30–60 minutes (T1–T4, steam, feed rate, DSCG, damper)"),
+        bullet("Maintenance remarks logged (e.g., boiler tube cleaning, bottom pipe bend work)"),
+        bullet("Feed moisture readings (I, II, III) entered per shift"),
+        bullet("Shift input/output recorded for yield calculation"),
+        bullet("End-of-shift summary auto-generated with yield %"),
+        bullet("Last bag number recorded for cross-reference with discharge table"),
+        ...spacer(1),
+        h2("6.3 Kiln Log Entry Fields"),
+        fieldTable([
+          ["log_id", "Auto-generated log ID", "Auto"],
+          ["kiln_id", "Kiln I or Kiln II", "Dropdown"],
+          ["log_date", "Date (e.g., 29/04/26)", "Date Picker"],
+          ["shift", "Shift A (06:00–14:00) / B (14:00–22:00) / C (22:00–06:00)", "Dropdown"],
+          ["operator_name", "Kiln operator on duty", "Dropdown (Employee Master)"],
+          ["incharge_name", "Kiln incharge / supervisor", "Dropdown"],
+          ["time", "Reading time (06:15, 07:00, ...)", "Time (auto every 30 min or manual)"],
+          ["feed_rate_rpm", "Feed rate in RPM", "Number"],
+          ["kg_per_min", "Kilograms per minute", "Number"],
+          ["boiler_pressure", "Boiler steam pressure (e.g., 100)", "Number"],
+          ["header_pressure", "Header pressure", "Number"],
+          ["kiln_pressure", "Kiln pressure", "Number"],
+          ["damper_md", "Damper MD setting (e.g., 20)", "Number"],
+          ["damper_bd", "Damper BD setting (e.g., 95)", "Number"],
+          ["dscg_rate_kg_rev", "DSCG rate (kg/revolution)", "Number"],
+          ["temp_t1", "Temperature T1 °C (e.g., 600–650)", "Number"],
+          ["temp_t2", "Temperature T2 °C (e.g., 900–910)", "Number"],
+          ["temp_t3", "Temperature T3 °C (e.g., 840–900)", "Number"],
+          ["temp_t4", "Temperature T4 °C (e.g., 740–800)", "Number"],
+          ["remarks", "Maintenance / special remarks (boiler cleaning etc.)", "Textarea"],
+          ["last_bag_no", "Last discharge bag number for this day/shift", "Text"],
+        ]),
+        ...spacer(1),
+        h2("6.4 Time-Series Log Table (Digital Form)"),
+        note("Sample data from Image 4 (Austro Carbon Pvt Ltd, Date 29/04/26, Shift A):"),
+        multiTable(
+          ["Time", "RPM", "KG/MIN", "Boiler", "Header", "KILN", "MD", "BD", "DSCG", "T1", "T2", "T3", "T4"],
+          [
+            ["06:15", "100", "100", "100", "280", "–", "20", "95", "–", "695", "898", "791", "752"],
+            ["07:00", "100", "100", "100", "280", "–", "20", "95", "–", "697", "961", "793", "753"],
+            ["07:30", "100", "100", "100", "80.0", "–", "20", "95", "–", "703", "905", "794", "754"],
+            ["08:00", "100", "100", "100", "80.0", "–", "20", "95", "–", "410", "908", "790", "752"],
+            ["...", "...", "...", "...", "...", "...", "...", "...", "...", "...", "...", "...", "..."],
+            ["TOTAL", "–", "–", "–", "–", "–", "–", "–", "–", "Avg", "Avg", "Avg", "Avg"],
+          ],
+          [700, 550, 700, 650, 700, 550, 500, 500, 600, 650, 650, 650, 650]
+        ),
+        ...spacer(1),
+        h2("6.5 Shift Summary Fields"),
+        fieldTable([
+          ["feed_moisture_i", "Feed moisture reading I (%)", "Number"],
+          ["feed_moisture_ii", "Feed moisture reading II (%)", "Number"],
+          ["feed_moisture_iii", "Feed moisture reading III (%)", "Number"],
+          ["h2o_reading", "H2O water content reading", "Number"],
+          ["shift_input_kg", "Total feed input for the shift", "Auto-sum from Feed Details"],
+          ["shift_output_kg", "Total discharge output for shift", "Auto-sum from Discharge"],
+          ["yield_pct", "Yield % = (Output / Input) × 100", "Auto-calculated"],
+          ["daily_total_input", "Grand total input for day (all shifts)", "Auto-sum"],
+          ["daily_total_output", "Grand total output for day", "Auto-sum"],
+          ["daily_yield_pct", "Daily yield %", "Auto-calculated"],
+        ]),
+        ...spacer(1),
+        h2("6.6 Kiln Log QR Code"),
+        note("Each kiln shift log generates a QR code linking to the digital log record for instant access by management or auditors."),
+        multiTable(
+          ["QR Field", "Value"],
+          [
+            ["Kiln", "Kiln I / Kiln II"],
+            ["Date", "29/04/2026"],
+            ["Shift", "A"],
+            ["Scan URL", "https://erp.austrocarbon.net/kiln-log/KL-29042026-I-A"],
+          ],
+          [3000, 6360]
+        ),
+        ...spacer(1),
+
+        // ── 7. FEED & DISCHARGE MODULE ─────────────────────────
+        pageBreak(),
+        h1("7. Module 3: Feed & Discharge Management"),
+        h2("7.1 Overview"),
+        para("This module tracks which lots and bags are fed into each kiln and the resulting discharge bags. From Image 3 (Kiln Feed Details and Discharge Bag Details register): Lots fed include AA, GTRN-60, GTRN-61, A45, A47, A48, BTRN-61, GRN-61, GRN-62. Discharge bags A/586–A/597 recorded with time IN/OUT, bag weight, MBD, and CTC values."),
+        h2("7.2 Kiln Feed Detail Table"),
+        fieldTable([
+          ["feed_id", "Auto-generated feed ID", "Auto"],
+          ["kiln_id", "Kiln I or II", "Dropdown"],
+          ["feed_date", "Date of feed entry", "Date"],
+          ["shift", "Shift A / B / C", "Dropdown"],
+          ["sl_no", "Serial number in feed list", "Auto-increment"],
+          ["lot_number", "Lot number being fed (e.g., GTRN-61, A44, A45)", "Dropdown (GRN Master)"],
+          ["bag_number", "Individual bag number (e.g., 886, 889)", "Text"],
+          ["qty_range", "Quantity range (e.g., 554–550, 501–499)", "Text"],
+          ["remarks", "Notes on feed batch", "Text"],
+        ]),
+        ...spacer(1),
+        h2("7.3 Feed Detail Digital Entry Table"),
+        note("From Image 3: SL 01 Lot AA Bag 886 Qty 554-550; SL 02 Lot AA Bag 889 Qty 501-499; SL 03 GTRN-60 Bag 4176 Qty 560-554 etc."),
+        multiTable(
+          ["SL No", "Lot No", "Bag No", "Qty / Range", "Remarks"],
+          [
+            ["01", "AA", "886", "554–550", ""],
+            ["02", "AA", "889", "501–499", ""],
+            ["03", "GTRN-60", "4176", "560–554", ""],
+            ["04", "GTRN-60", "1184", "366–361", ""],
+            ["05", "GTRN-60", "1185", "501–499", ""],
+            ["06", "GTRN-61", "186", "410–406", ""],
+            ["07", "AA", "825", "100–316", ""],
+            ["08", "A45", "932", "510–506", ""],
+            ["09", "A47", "1", "393–390", ""],
+            ["10", "A47", "7", "492–468", ""],
+            ["11", "BTRN-61", "1187", "487–483", ""],
+            ["...", "...", "...", "...", ""],
+            ["TOTAL", "", "", "15,971", "D-445"],
+          ],
+          [900, 1800, 1500, 2500, 2660]
+        ),
+        ...spacer(1),
+        h2("7.4 Discharge Bag Detail Table"),
+        note("From Image 3 (Discharge Bag Details): A/586 (06:00–08:00, Wt 601, MBD 0.502, CTC 58.67), A/587 (08:00–10:00, Wt 481, MBD 0.494, CTC 61.00) etc."),
+        fieldTable([
+          ["discharge_id", "Auto-generated ID", "Auto"],
+          ["kiln_id", "Kiln I or II", "Dropdown"],
+          ["discharge_date", "Date", "Date"],
+          ["shift", "Shift A / B / C", "Dropdown"],
+          ["bag_number", "Discharge bag number (e.g., A/586, A/587)", "Text"],
+          ["time_in", "Time bag discharge started (e.g., 06:00)", "Time"],
+          ["time_out", "Time bag discharge completed (e.g., 08:00)", "Time"],
+          ["bag_weight_kg", "Bag weight in kg (e.g., 601, 481)", "Number"],
+          ["mbd", "MBD value (e.g., 0.502, 0.494)", "Decimal"],
+          ["ctc_pct", "CTC % (e.g., 58.67, 61.00)", "Decimal"],
+          ["avg_mbd", "Average MBD for shift (auto)", "Auto"],
+          ["avg_ctc", "Average CTC % for shift (auto)", "Auto"],
+          ["total_output_kg", "Total discharge weight for shift (auto)", "Auto-sum"],
+        ]),
+        ...spacer(1),
+
+        // ── 8. DESTONE MODULE ──────────────────────────────────
+        pageBreak(),
+        h1("8. Module 4: Destone Management"),
+        h2("8.1 Overview"),
+        para("The destone process separates charcoal from stone, sand, and dust impurities. As seen in Image 7 (Austro Carbon Pvt Ltd, Destone Report – Kiln I & II, dated 17/05/26, Shift C). Both kilns have independent destone reports. Kiln I: Bag 30-457 (Input 472, Output 442, Dust 472). Kiln II: Bag 936-430 (Input 445, Output 417)."),
+        h2("8.2 Available Grades (from Image 8 & 9)"),
+        note("Grades observed in physical records: 6x11, 8x10, 10x20, 4x8, 6x13, 12x40. Grade is assigned after destone based on CTC% and PSD results."),
+        multiTable(
+          ["Grade", "Mesh Size Description", "Primary Use"],
+          [
+            ["8x10", "8 mesh × 10 mesh granules", "Water treatment, industrial"],
+            ["6x11", "6 mesh × 11 mesh granules", "General purpose GAC"],
+            ["10x20", "10 mesh × 20 mesh granules", "Export – premium grade"],
+            ["6x13", "6 mesh × 13 mesh granules", "Industrial use"],
+            ["4x8", "4 mesh × 8 mesh granules", "Large particle applications"],
+            ["12x40", "12 mesh × 40 mesh granules", "Air & gas phase applications"],
+          ],
+          [1200, 4000, 4160]
+        ),
+        ...spacer(1),
+        h2("8.3 Destone Report Fields"),
+        fieldTable([
+          ["destone_id", "Auto-generated destone report ID", "Auto"],
+          ["kiln_id", "Kiln I or Kiln II", "Dropdown"],
+          ["report_date", "Date of processing (e.g., 17/05/26)", "Date Picker"],
+          ["shift", "Shift A / B / C", "Dropdown"],
+          ["operator_name", "Destone operator name", "Dropdown (Employee Master)"],
+          ["grade", "Input grade: Ex-Kiln (pre-destone)", "Fixed / Dropdown"],
+          ["bag_number", "Bag number from discharge (e.g., 30-457)", "Text"],
+          ["bag_tag_weight_kg", "Bag tag weight as labelled (kg)", "Number"],
+          ["input_kg", "Actual input weight before destone", "Number"],
+          ["output_kg", "Output weight after destone", "Number"],
+          ["stone_kg", "Stone removed: Input – Output (auto)", "Auto-calc"],
+          ["sand_kg", "Sand separated (enter if applicable)", "Number"],
+          ["dust_kg", "Dust separated (enter if applicable)", "Number"],
+          ["assigned_grade", "Final assigned grade (8x10, 6x11, 10x20...)", "Dropdown (Grade Master)"],
+          ["total_input_kg", "Shift total input (auto)", "Auto-sum"],
+          ["total_output_kg", "Shift total output (auto)", "Auto-sum"],
+          ["total_stone_kg", "Shift total stone (auto)", "Auto-sum"],
+          ["separation_eff_pct", "Separation efficiency %", "Auto-calc"],
+        ]),
+        ...spacer(1),
+        h2("8.4 Destone Digital Entry Table"),
+        note("From Image 7 – Kiln I, 17/05/26, Shift C. Stone column auto-calculated."),
+        multiTable(
+          ["Grade", "Bag No", "Tag Wt", "Input", "Output", "Stone (Auto)", "Sand", "Dust", "Assigned Grade"],
+          [
+            ["Ex-Kiln", "30-457", "457", "472", "442", "30", "–", "472", "8x10"],
+            ["Ex-Kiln", "32-355", "385", "370", "330", "40", "–", "–", "6x11"],
+            ["Ex-Kiln", "31-391", "391", "406", "392", "14", "–", "–", "8x10"],
+            ["Ex-Kiln", "(add row)", "", "", "", "Auto", "", "", ""],
+            ["TOTAL", "", "Auto", "Auto", "Auto", "Auto", "Auto", "Auto", ""],
+          ],
+          [1000, 1000, 900, 900, 900, 1100, 800, 800, 1260]
+        ),
+        ...spacer(1),
+
+        // ── 9. GRANULATION MODULE ──────────────────────────────
+        pageBreak(),
+        h1("9. Module 5: Granulation Report"),
+        h2("9.1 Overview"),
+        para("After destone and activation, operators record bag-wise output weights per shift. This is the primary production output record. From Image 1 (Austro Carbon Pvt Ltd, Granulation Report, Lot GTRN-103): Bags 46–75 across Shift C (18/05) and Shift A (19/05). Physical orange bag cards (Image 2) show UTRN-104, Bag No 94, Bag Wt 423. Yellow tags (Image 5) show Kiln A/826, Shift A, 10:00, 19/05/26, Bag Wt 523."),
+        h2("9.2 Granulation Report Header Fields"),
+        fieldTable([
+          ["report_id", "Auto-generated report ID (e.g., GRAN-2026-001)", "Auto"],
+          ["lot_number", "Lot No (GTRN-103, UTRN-104 etc.)", "Dropdown (GRN/Production Lot)"],
+          ["kiln_id", "Kiln I or Kiln II", "Dropdown"],
+          ["report_date", "Date (e.g., 19/05/26)", "Date Picker"],
+          ["shift", "Shift A / B / C", "Dropdown"],
+          ["supervisor_name", "Supervisor name", "Dropdown (Employee Master)"],
+          ["vehicle_number", "Vehicle number (if dispatch linked)", "Text"],
+          ["grade", "Product grade (8x10, 10x20, 6x11...)", "Dropdown (Grade Master)"],
+          ["total_bags", "Count of bags filled (auto)", "Auto-count"],
+          ["total_weight_kg", "Total output weight (auto)", "Auto-sum"],
+          ["remarks", "Any remarks", "Textarea"],
+        ]),
+        ...spacer(1),
+        h2("9.3 Granulation Bag Output Table"),
+        note("From Image 1 (GTRN-103, Shift C 18/05 & A 19/05): Values entered bag by bag. QC column filled by chemist separately."),
+        multiTable(
+          ["Bag No", "Bag Wt (kg)", "Sample Bag No", "Sample Time", "QC Signature", "Remarks"],
+          [
+            ["46", "411", "", "", "", ""],
+            ["47", "404", "", "", "", ""],
+            ["48", "481", "", "", "", ""],
+            ["49", "448", "", "", "", ""],
+            ["50", "447", "", "", "", ""],
+            ["51", "509", "", "", "", ""],
+            ["52", "455", "", "", "", "Shift A – 19/5"],
+            ["53", "483", "", "", "", ""],
+            ["54", "533", "", "", "", ""],
+            ["55", "479", "", "", "", ""],
+            ["56", "468", "", "", "", ""],
+            ["57", "463", "", "", "", ""],
+            ["58", "512", "", "", "", ""],
+            ["59", "444", "", "", "", ""],
+            ["60", "474", "", "", "", ""],
+            ["61", "462", "", "", "", ""],
+            ["62", "555", "", "", "", ""],
+            ["63", "447", "", "", "", ""],
+            ["64", "438", "", "", "", ""],
+            ["65", "415", "", "", "", ""],
+            ["66", "380", "", "", "", ""],
+            ["67", "454", "", "", "", ""],
+            ["68", "484", "", "", "", ""],
+            ["69", "453", "", "", "", ""],
+            ["70", "433", "", "", "", ""],
+            ["71", "494", "", "", "", ""],
+            ["72", "400", "", "", "", ""],
+            ["73", "525", "", "", "", ""],
+            ["74", "465", "", "", "", ""],
+            ["75", "361", "", "", "", ""],
+            ["TOTAL", "Auto-Sum", "", "", "", ""],
+          ],
+          [1200, 1400, 1600, 1500, 1700, 1960]
+        ),
+        ...spacer(1),
+
+        // ── 10. LAB TEST MODULE ────────────────────────────────
+        pageBreak(),
+        h1("10. Module 6: Lab Test Entry"),
+        h2("10.1 Overview"),
+        para("Chemists perform quality testing on every bag of charcoal produced. Two types of tests are run: (a) Charcoal quality test post-kiln/destone and (b) GAC final product test before dispatch. Grades tested include 6x11 (Image 9 & 11), 8x10, 10x20. From Image 9 (Kiln-II lab register, 17/05/26): Bags E/854–E/869 tested by chemists Suresh, Sankoti, Santhush."),
+        h2("10A: Charcoal Lab Test – Post-Kiln / Post-Destone"),
+        h3("10A.1 Fields"),
+        fieldTable([
+          ["lab_id", "Auto-generated test ID", "Auto"],
+          ["test_date", "Test date (e.g., 17/05/26)", "Date Picker"],
+          ["bag_number", "Bag number tested (e.g., E/854, E/855)", "Text / Barcode Scan"],
+          ["test_time", "Time of testing (07:30, 09:00...)", "Time"],
+          ["kiln_id", "Kiln I or Kiln II", "Dropdown"],
+          ["grade", "Grade being tested (6x11, 8x10 etc.)", "Dropdown (Grade Master)"],
+          ["psd_plus3", "+3 mesh PSD (%)", "Decimal"],
+          ["psd_3x10", "3x10 mesh PSD (%)", "Decimal"],
+          ["psd_10x30", "10x30 mesh PSD (%)", "Decimal"],
+          ["psd_minus30", "-30 mesh PSD (%)", "Decimal"],
+          ["psd_plus6", "+6 mesh PSD (%)", "Decimal"],
+          ["psd_6x8", "6x8 mesh PSD (%)", "Decimal"],
+          ["psd_8x10", "8x10 mesh PSD (%)", "Decimal"],
+          ["psd_10x12", "10x12 mesh PSD (%)", "Decimal"],
+          ["psd_12x14", "12x14 mesh PSD (%)", "Decimal"],
+          ["psd_minus14", "-14 mesh PSD (%)", "Decimal"],
+          ["psd_minus12", "-12 mesh PSD (%)", "Decimal"],
+          ["platelet", "Platelet value", "Decimal"],
+          ["mc_pct", "Moisture content (%)", "Decimal"],
+          ["ad_g_per_l", "Apparent density (g/L)", "Number"],
+          ["ctc_pct", "CTC – Carbon tetrachloride activity (%)", "Decimal"],
+          ["total_ash", "Total ash content (%)", "Decimal"],
+          ["sand_pct", "Sand content (%)", "Decimal"],
+          ["ash_specific", "Specific ash fraction (%)", "Decimal"],
+          ["bph", "Bulk pH value", "Decimal"],
+          ["ph_value", "pH value", "Decimal"],
+          ["iv_mg_per_g", "Iodine value (mg/g)", "Number"],
+          ["chemist_name", "Chemist who tested", "Dropdown (Employee Master)"],
+          ["lot_reference", "Lot reference (GRN-96, B.No-852 etc.)", "Text"],
+          ["remarks", "Any additional notes", "Textarea"],
+          ["qc_status", "Pass / Fail / Under Review", "Auto (based on specs)"],
+        ], [2800, 4260, 2300]),
+        ...spacer(1),
+        h3("10A.2 Charcoal Lab Entry Table"),
+        note("From Image 9 (Kiln-II, 17/05/26, grade 6x11): Bags E/854 to E/869 tested by Suresh, Sankoti, Santhush, Aaravind."),
+        multiTable(
+          ["Bag No", "Time", "+3", "3x10", "10x30", "-30", "MC%", "AD", "CTC%", "Chemist", "Remark"],
+          [
+            ["E/854", "07:30", "17.98", "57.26", "20.69", "4.07", "1.09", "550", "46.56", "Suresh", "GRN-96"],
+            ["E/855", "09:00", "22.54", "55.60", "17.88", "3.98", "1.12", "546", "47.70", "Suresh", "B.No-852"],
+            ["E/856", "10:30", "25.10", "51.38", "19.95", "3.57", "1.02", "550", "45.98", "Suresh", "MC:18.73"],
+            ["E/857", "12:00", "19.67", "55.22", "21.11", "4.00", "1.05", "542", "47.10", "Suresh", ""],
+            ["E/858", "13:30", "21.70", "52.73", "21.73", "3.81", "1.07", "545", "46.55", "Sankoti", ""],
+            ["E/859", "15:00", "23.22", "55.90", "16.71", "4.17", "1.05", "548", "46.89", "Sankoti", "GRN-98"],
+            ["E/860", "16:30", "20.17", "58.16", "17.45", "4.22", "1.07", "540", "46.78", "Sankoti", "B-980"],
+            ["E/861", "18:00", "18.15", "54.17", "24.53", "3.10", "1.08", "546", "45.79", "Sankoti", "B641"],
+            ["E/862", "19:30", "21.07", "53.50", "21.23", "2.23", "1.07", "553", "44.63", "Sankoti", ""],
+            ["E/863", "21:00", "10.24", "56.11", "23.75", "9.90", "1.12", "563", "41.55", "Santhush", ""],
+            ["E/864", "22:30", "23.36", "55.44", "13.71", "7.49", "1.09", "567", "39.09", "Santhush", "View 98"],
+            ["...", "...", "...", "...", "...", "...", "...", "...", "...", "...", "..."],
+          ],
+          [800, 700, 700, 800, 800, 700, 700, 700, 800, 1000, 1360]
+        ),
+        ...spacer(1),
+        h2("10B: GAC Final Lab Test – Pre-Dispatch"),
+        h3("10B.1 Fields"),
+        fieldTable([
+          ["gac_lab_id", "Auto-generated GAC lab test ID", "Auto"],
+          ["test_date", "Analysis date (e.g., 02.01.2026)", "Date Picker"],
+          ["lot_number", "Lot No (e.g., ACPL314)", "Dropdown"],
+          ["container_number", "Container No (e.g., MSNU 289619-6)", "Text"],
+          ["quantity_mt", "Quantity in MT (e.g., 11.0 MT)", "Decimal"],
+          ["product_name", "GAC", "Fixed / Text"],
+          ["product_description", "Coconut Shell Based Granular Activated Carbon", "Auto"],
+          ["mesh_size", "10X20 / 8X10 / 6X11 (from Grade Master)", "Dropdown"],
+          ["method", "ASTM (fixed)", "Fixed"],
+          ["bag_number", "Bag number (1, 2, 3, ...)", "Number"],
+          ["psd_plus10", "+10 mesh (%) – Spec: Max 5", "Decimal"],
+          ["psd_10x20", "10x20 mesh (%) – Spec: Min 90", "Decimal"],
+          ["psd_minus20", "-20 mesh (%) – Spec: Max 5", "Decimal"],
+          ["moisture_pct", "Moisture (%) – Spec: Max 5, Method: ASTM D2867", "Decimal"],
+          ["apparent_density", "Apparent Density g/L – Spec: Min 550, Method: ASTM D2854", "Number"],
+          ["iodine_number", "Iodine Number mg/g – Spec: Min 900, Method: ASTM D4607", "Number"],
+          ["ash_pct", "Ash (%) – Spec: Max 5, Method: ASTM D2866", "Decimal"],
+          ["ph_value", "pH – Spec: 9–11, Method: ASTM D3838", "Decimal"],
+          ["analysed_by", "Chemist name (e.g., Mr. Palani Selvam)", "Dropdown (Employee Master)"],
+          ["authorised_by", "Authorising signatory", "Dropdown"],
+          ["spec_pass_fail", "Auto pass/fail vs specification", "Auto"],
+        ], [2500, 4360, 2500]),
+        ...spacer(1),
+        h3("10B.2 GAC Lab Entry Table"),
+        note("From Image 12 (ACPL314, 20 bags, 02.01.2026, analysed by Mr. Palani Selvam):"),
+        multiTable(
+          ["Bag No", "+10 (%)", "10x20 (%)", "<20 (%)", "MC (%)", "AD (g/L)", "Iodine", "Ash (%)", "pH"],
+          [
+            ["1", "0.40", "99.30", "0.30", "3.28", "556", "1018", "2.64", "10.13"],
+            ["2", "0.10", "99.50", "0.40", "2.93", "554", "1022", "1.97", ""],
+            ["3", "0.11", "99.62", "0.27", "2.59", "552", "1027", "1.54", ""],
+            ["4", "0.10", "99.30", "0.60", "3.32", "560", "1010", "3.28", ""],
+            ["5", "0.46", "99.26", "0.28", "2.80", "564", "1009", "0.50", ""],
+            ["6", "0.13", "99.07", "0.80", "2.86", "558", "1026", "3.00", "10.10"],
+            ["7", "0.16", "99.45", "0.39", "3.69", "553", "1033", "1.65", ""],
+            ["8", "0.29", "99.34", "0.37", "2.82", "560", "1011", "1.83", ""],
+            ["9", "0.11", "99.77", "0.12", "3.36", "555", "1021", "3.31", ""],
+            ["10", "0.15", "99.65", "0.20", "2.85", "553", "1025", "2.99", "10.07"],
+            ["11", "0.18", "99.65", "0.17", "3.01", "551", "1034", "2.93", ""],
+            ["12", "0.28", "99.43", "0.29", "3.68", "551", "1032", "2.02", ""],
+            ["13", "0.17", "99.64", "0.19", "3.72", "552", "1036", "2.02", ""],
+            ["14", "0.15", "99.72", "0.13", "3.26", "556", "1028", "2.80", "10.09"],
+            ["15", "0.22", "99.55", "0.23", "2.43", "551", "1033", "3.66", ""],
+            ["16", "0.11", "99.56", "0.33", "2.98", "560", "1019", "2.05", ""],
+            ["17", "0.31", "99.29", "0.40", "2.89", "555", "1025", "1.81", ""],
+            ["18", "0.20", "99.32", "0.48", "2.65", "559", "1018", "3.74", "10.11"],
+            ["19", "0.17", "99.36", "0.47", "2.91", "553", "1022", "2.05", ""],
+            ["20", "0.27", "99.52", "0.21", "2.86", "555", "1029", "2.99", ""],
+            ["Avg", "Auto", "Auto", "Auto", "Auto", "Auto", "Auto", "Auto", "Auto"],
+          ],
+          [800, 800, 900, 800, 800, 900, 800, 800, 760]
+        ),
+        ...spacer(1),
+
+        // ── 11. COA MODULE ─────────────────────────────────────
+        pageBreak(),
+        h1("11. Module 7: Certificate of Analysis (CoA)"),
+        h2("11.1 Overview"),
+        para("The CoA is the critical export document. From Images 10 & 12 (Lot ACPL314, Container MSNU 289619-6, 11.0 MT, 20 bags, Analysis Date 02.01.2026, Analysed By Mr. Palani Selvam). The system auto-generates CoA from GAC lab data in the company letterhead format with AUSBON branding, Tuticorin seal, and authorised signatures."),
+        h2("11.2 CoA Header Fields"),
+        fieldTable([
+          ["coa_id", "Auto-generated CoA ID (e.g., COA-ACPL314-001)", "Auto"],
+          ["product_name", "GAC", "Fixed"],
+          ["product_description", "Coconut Shell Based Granular Activated Carbon", "Auto"],
+          ["mesh_size", "10X20 / 8X10 / 6X11 (from Grade Master)", "Dropdown"],
+          ["method", "ASTM (fixed)", "Fixed"],
+          ["lot_number", "Lot No (e.g., ACPL314)", "Dropdown / Auto from GAC Lab"],
+          ["container_number", "Container No (e.g., MSNU 289619-6)", "Text"],
+          ["quantity_mt", "Quantity in MT (e.g., 11.0 MT)", "Decimal"],
+          ["analysis_date", "Date of final analysis (e.g., 02.01.2026)", "Date"],
+          ["analysed_by", "Chemist name (e.g., Mr. Palani Selvam)", "Dropdown"],
+          ["authorised_by", "Authorising signatory name", "Dropdown"],
+          ["company_seal", "Tuticorin / Thoothukudi seal (PDF auto-embedded)", "Auto"],
+          ["letterhead", "AUSBON / Austro Carbon letterhead (auto)", "Auto"],
+          ["coa_status", "Draft / Final / Issued", "Status"],
+          ["issued_date", "Date CoA issued to customer", "Date"],
+          ["customer_name", "Customer / buyer name", "Dropdown (Customer Master)"],
+        ]),
+        ...spacer(1),
+        h2("11.3 CoA Specification Table (Lot ACPL314 Example)"),
+        multiTable(
+          ["Parameter", "Specification", "Unit", "Result (Lot Avg)", "Test Method"],
+          [
+            ["Particle Size +10", "Max 5", "%", "0.20", "ASTM D2862"],
+            ["Particle Size 10x20", "Min 90", "%", "99.47", "ASTM D2862"],
+            ["Particle Size -20", "Max 5", "%", "0.33", "ASTM D2862"],
+            ["Moisture", "Max 5", "%", "3.04", "ASTM D2867"],
+            ["Apparent Density", "Min 550", "g/L", "555", "ASTM D2854"],
+            ["Iodine Number", "Min 900", "mg/g", "1024", "ASTM D4607"],
+            ["Ash", "Max 5", "%", "2.44", "ASTM D2866"],
+            ["pH", "9–11", "–", "10.10", "ASTM D3838"],
+          ],
+          [2500, 1500, 800, 2000, 2560]
+        ),
+        ...spacer(1),
+        h2("11.4 Key Features"),
+        bullet("Auto-generate CoA PDF from GAC lab test entries with one click"),
+        bullet("Lot number, container number, and quantity auto-filled on CoA header"),
+        bullet("Bag-wise result table included in CoA (up to 20+ bags per lot)"),
+        bullet("Average/consolidated results auto-calculated across all bags"),
+        bullet("PDF export with AUSBON/Austro Carbon letterhead and Tuticorin seal"),
+        bullet("Analysed By chemist name and Authorised signature fields"),
+        bullet("Out-of-spec values highlighted in red on CoA preview"),
+        bullet("Email-ready PDF for direct dispatch to customer"),
+        ...spacer(1),
+
+        // ── 12. QR CODE & BAG TAG ──────────────────────────────
+        pageBreak(),
+        h1("12. Module 8: QR Code & Bag Tag Generation"),
+        h2("12.1 Overview"),
+        para("Every bag produced gets a physical tag for full traceability. From Image 2 (orange bag card – UTRN-104, Bag 94, Bag Wt 423, Date 19/5), Image 5 (yellow tag – Kiln A/826, Shift A, 10:00, 19/05/26, Bag Wt 523), Image 8 (teal tag – 6x13, No: 975, Wt: 550, 13/05/26). The system auto-generates these tags from GRN/granulation data with QR code and 1D barcode."),
+        h2("12.2 Bag Tag Types"),
+        multiTable(
+          ["Tag Type", "Color", "Used For", "Key Fields"],
+          [
+            ["GRN Bag Tag", "Orange", "Raw material receipt bags (UTRN/GTRN lots)", "Date, Lot No, Bag No, Bag Wt, Consumption, State"],
+            ["Kiln Discharge Tag", "Yellow", "Kiln output bags (Kiln A/B bags)", "Kiln, Bag No, Shift, Time, Date, Bag Wt"],
+            ["Finished Product Tag", "Teal/Green", "Grade-assigned product bags (6x13, 8x10 etc.)", "Grade, Bag No, Bag Wt, Date"],
+            ["QC Sample Tag", "White", "Sample bags for lab testing", "Bag No, Sample Time, Chemist, QC Status"],
+          ],
+          [1800, 1000, 2800, 3760]
+        ),
+        ...spacer(1),
+        h2("12.3 Bag Tag Fields"),
+        fieldTable([
+          ["date", "Date of production/receipt (e.g., 19/05/26)", "Auto (system date)"],
+          ["lot_number", "GRN/production lot (e.g., GTRN-104, UTRN-104, ACPL314)", "Auto from module"],
+          ["bag_number", "Sequential bag number (e.g., 94, 975)", "Auto-increment"],
+          ["bag_weight_kg", "Weight in kg (e.g., 423, 523, 550)", "Entered by operator"],
+          ["grade", "Product grade (10X20, 8X10, 6X11, 6x13...)", "From Grade Master / Destone"],
+          ["kiln", "Production kiln (Kiln I / Kiln II)", "Auto from production module"],
+          ["shift", "Production shift (A / B / C)", "Auto from shift"],
+          ["time", "Time of production/bagging", "Auto"],
+          ["consumption", "Usage/consumption field (for re-rotation tracking)", "Auto / Manual"],
+          ["state", "QC Status: Pending / Approved / Dispatched", "Auto from QC module"],
+          ["barcode_1d", "1D barcode (Code 128) for scanner", "Auto-generated"],
+          ["qr_code", "QR code linking to bag detail URL", "Auto-generated"],
+          ["qr_url", "e.g., https://erp.austrocarbon.net/bag/GTRN-104-94", "Auto"],
+        ]),
+        ...spacer(1),
+        h2("12.4 QR Code Generation Rules"),
+        multiTable(
+          ["Module", "QR Code Generated", "QR Links To"],
+          [
+            ["GRN Entry", "Per Lot (GTRN/UTRN)", "Full lot details, all bags, total weight"],
+            ["Kiln Discharge", "Per Discharge Bag", "Bag weight, MBD, CTC, kiln, shift"],
+            ["Granulation Output", "Per Bag", "Bag wt, lot, shift, grade, QC status"],
+            ["Destone Report", "Per Report", "Kiln, shift, input/output, stone/dust separated"],
+            ["Finished Product", "Per Bag Tag", "Grade, weight, lot, CoA reference, state"],
+            ["Dispatch", "Per Container/Shipment", "Container No., customer, lot list, CoA"],
+          ],
+          [2000, 3000, 4360]
+        ),
+        ...spacer(1),
+
+        // ── 13. INVENTORY MODULE ───────────────────────────────
+        pageBreak(),
+        h1("13. Module 9: Finished Goods Inventory"),
+        h2("13.1 Key Features"),
+        bullet("Real-time stock tracking grade-wise (10x20, 8x10, 6x11, 4x8, 6x13, 12x40) and lot-wise"),
+        bullet("Auto-updated from QC-approved granulation bags"),
+        bullet("Dispatch deduction from inventory automatically on shipment confirmation"),
+        bullet("Minimum stock alert configuration per grade"),
+        bullet("Reserved bags tracking for pending customer orders"),
+        bullet("Lot expiry / age tracking for FIFO dispatch"),
+        ...spacer(1),
+        h2("13.2 Inventory Fields"),
+        fieldTable([
+          ["inventory_id", "Auto-generated ID", "Auto"],
+          ["lot_number", "Lot reference (e.g., ACPL314, GTRN-103)", "Auto from production"],
+          ["grade", "Product grade (10X20, 8X10, 6X11, 4X8, 6x13, 12X40)", "From Grade Master"],
+          ["mesh_size", "Mesh specification string", "From Grade Master"],
+          ["production_date", "Date of production", "Auto"],
+          ["total_bags", "Number of bags in this lot+grade", "Auto-count"],
+          ["total_weight_kg", "Total weight in kg", "Auto-sum"],
+          ["available_bags", "Bags not yet dispatched", "Auto (total – dispatched)"],
+          ["reserved_bags", "Bags reserved for confirmed orders", "From Dispatch module"],
+          ["dispatched_bags", "Bags already shipped", "From Dispatch module"],
+          ["min_stock_alert_bags", "Alert if available below this threshold", "Config (Master)"],
+          ["storage_location", "Godown / bay location", "Dropdown"],
+          ["qc_approved_on", "Date QC approved this lot", "Auto from QC module"],
+          ["coa_generated", "CoA generated? Yes / No", "Auto"],
+          ["last_updated", "Last update timestamp", "Auto"],
+        ]),
+        ...spacer(1),
+
+        // ── 14. DISPATCH MODULE ────────────────────────────────
+        pageBreak(),
+        h1("14. Module 10: Dispatch & Export Management"),
+        h2("14.1 Key Features"),
+        bullet("Customer-wise order and dispatch management"),
+        bullet("Container number assignment per shipment (e.g., MSNU 289619-6)"),
+        bullet("Lot-wise bag allocation to each container"),
+        bullet("Auto-generate packing list and CoA per container upon dispatch"),
+        bullet("Shipping bill and export document tracking"),
+        bullet("QR code on dispatch document for container tracking"),
+        ...spacer(1),
+        h2("14.2 Dispatch Entry Fields"),
+        fieldTable([
+          ["dispatch_id", "Auto-generated dispatch ID (e.g., DISP-2026-001)", "Auto"],
+          ["dispatch_date", "Date of dispatch", "Date Picker"],
+          ["customer_id", "Customer / buyer (from Customer Master)", "Dropdown"],
+          ["customer_country", "Destination country", "Auto from Customer Master"],
+          ["purchase_order_no", "Customer PO number", "Text"],
+          ["container_number", "Shipping container No. (e.g., MSNU 289619-6)", "Text"],
+          ["vessel_name", "Vessel / ship name", "Text"],
+          ["port_of_loading", "POL (e.g., Thoothukudi)", "Text / Dropdown"],
+          ["port_of_discharge", "POD (destination port)", "Text"],
+          ["quantity_mt", "Total quantity in metric tons (e.g., 11.0 MT)", "Auto-calc"],
+          ["product_grade", "Grade dispatched (10X20, 8X10 etc.)", "Dropdown (Grade Master)"],
+          ["lot_numbers", "Lot numbers included (comma-separated, e.g., ACPL314)", "Multi-select"],
+          ["bag_count", "Total bags in this dispatch", "Auto-count"],
+          ["total_weight_kg", "Total weight in kg", "Auto-sum"],
+          ["coa_reference", "CoA document reference", "Auto-link"],
+          ["invoice_number", "Export invoice number", "Text"],
+          ["bl_number", "Bill of Lading number", "Text"],
+          ["dispatch_status", "Pending / Loading / Dispatched / Delivered", "Status Dropdown"],
+          ["remarks", "Any dispatch remarks", "Textarea"],
+        ]),
+        ...spacer(1),
+
+        // ── 15. REPORTS & DASHBOARD ────────────────────────────
+        pageBreak(),
+        h1("15. Module 11: Reports & Analytics"),
+        h2("15.1 Available Reports"),
+        multiTable(
+          ["Report Name", "Description", "Filters"],
+          [
+            ["Daily Production Report", "Kiln-wise output, yield %, shift summary", "Date, Kiln, Shift"],
+            ["Monthly Production Summary", "Month-wise input/output/yield trends with chart", "Month, Year, Kiln"],
+            ["GRN Report", "Raw material received lot-wise, supplier-wise", "Date range, Supplier, Lot No"],
+            ["Re-Rotation Report", "Monthly carry-forward summary, lot-wise re-rotation history", "Month, Lot No"],
+            ["Destone Report", "Grade-wise separation efficiency, stone/dust weight", "Date, Kiln, Shift, Grade"],
+            ["Granulation Output Report", "Shift-wise bag production and total weight", "Date, Shift, Lot, Kiln"],
+            ["Kiln Process Parameter Log", "T1–T4 temperature, feed rate, steam trend analysis", "Date, Kiln, Shift"],
+            ["Charcoal Lab Test Summary", "Quality results per bag/lot/chemist", "Date, Chemist, Grade, Kiln"],
+            ["GAC Quality Report", "PSD, Iodine, AD, Ash trends per lot", "Date range, Grade, Lot"],
+            ["Out-of-Spec Report", "All bags/lots failing specification across all parameters", "Date, Parameter, Grade"],
+            ["Inventory Status Report", "Current stock grade-wise and lot-wise", "Grade, Lot, Date"],
+            ["Dispatch Report", "Customer-wise, period-wise dispatch and export summary", "Date, Customer, Grade"],
+            ["Yield Analysis Report", "Kiln-wise yield % comparison over time", "Month, Kiln"],
+            ["Chemist Performance Report", "Tests completed per chemist with pass/fail stats", "Date, Chemist"],
+            ["Bag-wise Traceability Report", "Full trace: GRN → Kiln → Destone → Granulation → Dispatch", "Lot No, Bag No"],
+          ],
+          [2800, 3800, 2760]
+        ),
+        ...spacer(1),
+        h2("15.2 Dashboard KPIs"),
+        multiTable(
+          ["KPI Widget", "Description", "Source"],
+          [
+            ["Today's Production (kg)", "Total kg output today across all kilns", "Granulation module"],
+            ["Kiln I Yield %", "Current day/month average yield – Kiln I", "Feed/Discharge module"],
+            ["Kiln II Yield %", "Current day/month average yield – Kiln II", "Feed/Discharge module"],
+            ["Pending QC Tests", "Number of bags awaiting lab testing", "Lab Test module"],
+            ["Out-of-Spec Alerts", "Bags failing any quality parameter today", "Lab Test / QC module"],
+            ["Finished Stock (MT)", "Total finished goods in inventory", "Inventory module"],
+            ["Pending Dispatches", "Orders confirmed but not yet shipped", "Dispatch module"],
+            ["GRN This Month (MT)", "Raw material received this month", "GRN module"],
+            ["Re-Rotation Bags", "Current re-rotation pending count", "Re-Rotation module"],
+            ["Avg CTC % (7-day)", "Average CTC% across both kilns last 7 days", "Lab Test module"],
+            ["Avg Iodine (7-day)", "Average Iodine value across last 7 days", "GAC Lab module"],
+          ],
+          [2800, 3800, 2760]
+        ),
+        ...spacer(1),
+
+        // ── 16. MASTER CONFIGURATION ───────────────────────────
+        pageBreak(),
+        h1("16. Module 12: Master Configuration"),
+        h2("16.1 Overview"),
+        para("The Master Configuration module is managed by Super Admin and defines all base data used across every module. All dropdown menus, grade lists, kiln details, specification limits, and lot formats are controlled here."),
+        h2("16.2 Organization Master"),
+        fieldTable([
+          ["company_name", "Austro Carbon Private Limited", "Text"],
+          ["brand_name", "AUSBON", "Text"],
+          ["address_line1", "No.4/126, Nattathi to Meenakshipatty Road", "Text"],
+          ["address_line2", "Nattathi P.O, Sawyerpuram, Thoothukudi – 628 751", "Text"],
+          ["gstin", "GST Identification Number", "Text"],
+          ["pan_number", "PAN Number", "Text"],
+          ["phone_1", "+91 98430 33140", "Text"],
+          ["phone_2", "+91 95855 36175", "Text"],
+          ["email_md", "md@austrocarbon.net", "Email"],
+          ["email_jmd", "jmd@austrocarbon.net", "Email"],
+          ["website", "www.austrocarbon.net", "URL"],
+          ["company_logo", "AUSBON logo file (used on CoA letterhead)", "File Upload"],
+          ["company_seal", "Tuticorin / Thoothukudi official seal image", "File Upload"],
+          ["authorised_signature", "Authorised signatory name and digital signature", "Text + File"],
+          ["iec_code", "Import Export Code", "Text"],
+          ["factory_license_no", "Factory license number", "Text"],
+        ]),
+        ...spacer(1),
+        h2("16.3 Kiln Master"),
+        fieldTable([
+          ["kiln_id", "Unique kiln identifier (KI, KII)", "Auto"],
+          ["kiln_name", "Kiln I / Kiln II", "Text"],
+          ["kiln_number", "Physical kiln number", "Text"],
+          ["kiln_type", "Rotary kiln / activation kiln", "Dropdown"],
+          ["commissioned_date", "Date kiln was commissioned", "Date"],
+          ["capacity_kg_per_shift", "Max production capacity per shift (kg)", "Number"],
+          ["status", "Active / Under Maintenance / Inactive", "Dropdown"],
+          ["temp_t1_range", "Expected T1 range: min–max °C (e.g., 600–650)", "Range (2 Numbers)"],
+          ["temp_t2_range", "Expected T2 range (e.g., 900–910)", "Range"],
+          ["temp_t3_range", "Expected T3 range (e.g., 840–900)", "Range"],
+          ["temp_t4_range", "Expected T4 range (e.g., 740–800)", "Range"],
+          ["steam_pressure_target", "Target steam pressure", "Number"],
+          ["dscg_rate_target", "Target DSCG rate (kg/revolution)", "Number"],
+          ["feed_rate_rpm_target", "Target feed rate RPM", "Number"],
+        ]),
+        ...spacer(1),
+        h2("16.4 Shift Master"),
+        multiTable(
+          ["Shift", "Code", "Start Time", "End Time", "Duration"],
+          [
+            ["Shift A", "A", "06:00", "14:00", "8 hours"],
+            ["Shift B", "B", "14:00", "22:00", "8 hours"],
+            ["Shift C", "C", "22:00", "06:00 (next day)", "8 hours"],
+          ],
+          [2000, 1000, 2000, 2500, 2000]
+        ),
+        fieldTable([
+          ["shift_id", "Auto-generated shift ID", "Auto"],
+          ["shift_name", "Shift A / B / C", "Text"],
+          ["shift_code", "Single char code (A, B, C)", "Text"],
+          ["start_time", "Shift start time (HH:MM)", "Time"],
+          ["end_time", "Shift end time (HH:MM)", "Time"],
+          ["is_overnight", "Flag if shift spans midnight", "Boolean"],
+          ["status", "Active / Inactive", "Toggle"],
+        ]),
+        ...spacer(1),
+        h2("16.5 Grade Master"),
+        multiTable(
+          ["Grade Code", "Mesh Description", "PSD Specification", "Min AD (g/L)", "Min Iodine (mg/g)", "Status"],
+          [
+            ["10X20", "10 mesh x 20 mesh", "+10 Max 5%, 10x20 Min 90%, -20 Max 5%", "550", "900", "Active"],
+            ["8X10", "8 mesh x 10 mesh", "+8 Max 5%, 8x10 Min 90%, -10 Max 5%", "500", "850", "Active"],
+            ["6X11", "6 mesh x 11 mesh", "+6 Max 5%, 6x11 Min 90%, -11 Max 5%", "500", "800", "Active"],
+            ["6X13", "6 mesh x 13 mesh", "+6 Max 5%, 6x13 Min 90%, -13 Max 5%", "500", "800", "Active"],
+            ["4X8", "4 mesh x 8 mesh", "+4 Max 5%, 4x8 Min 90%, -8 Max 5%", "480", "750", "Active"],
+            ["12X40", "12 mesh x 40 mesh", "+12 Max 5%, 12x40 Min 90%, -40 Max 5%", "480", "750", "Active"],
+          ],
+          [1000, 1500, 2800, 1000, 1200, 800]
+        ),
+        fieldTable([
+          ["grade_id", "Auto ID", "Auto"],
+          ["grade_code", "Grade code (e.g., 10X20)", "Text"],
+          ["mesh_size_description", "Human-readable mesh description", "Text"],
+          ["coarse_mesh", "Coarser mesh size number", "Number"],
+          ["fine_mesh", "Finer mesh size number", "Number"],
+          ["psd_plus_spec_max_pct", "Max % retained on coarser mesh", "Decimal"],
+          ["psd_in_range_min_pct", "Min % in mesh range (e.g., 90%)", "Decimal"],
+          ["psd_minus_spec_max_pct", "Max % passing fine mesh", "Decimal"],
+          ["moisture_max_pct", "Moisture spec max (%)", "Decimal"],
+          ["apparent_density_min", "AD spec min (g/L)", "Number"],
+          ["iodine_min_mg_per_g", "Iodine spec min (mg/g)", "Number"],
+          ["ash_max_pct", "Ash spec max (%)", "Decimal"],
+          ["ph_min", "pH spec minimum", "Decimal"],
+          ["ph_max", "pH spec maximum", "Decimal"],
+          ["ctc_min_pct", "CTC% minimum for this grade (for destone assignment)", "Decimal"],
+          ["ctc_max_pct", "CTC% maximum for this grade", "Decimal"],
+          ["status", "Active / Inactive", "Toggle"],
+        ]),
+        ...spacer(1),
+        h2("16.6 Lot Number Format Master"),
+        fieldTable([
+          ["format_id", "Auto ID", "Auto"],
+          ["lot_type", "GRN (GTRN), Production (UTRN), Export (ACPL), Other", "Dropdown"],
+          ["prefix", "Lot prefix (GTRN, UTRN, ACPL, etc.)", "Text"],
+          ["separator", "Separator character (-, /, empty)", "Text"],
+          ["number_length", "Zero-padded length (e.g., 3 = 001, 002)", "Number"],
+          ["current_sequence", "Current auto-increment number", "Number (editable by Admin)"],
+          ["reset_on", "Never / Monthly / Yearly", "Dropdown"],
+          ["example", "e.g., GTRN-103, UTRN-104, ACPL314", "Auto-preview"],
+        ]),
+        ...spacer(1),
+        h2("16.7 Quality Parameter Master (Specification Limits)"),
+        fieldTable([
+          ["param_id", "Auto ID", "Auto"],
+          ["parameter_name", "Parameter (Iodine Number, CTC%, pH, etc.)", "Text"],
+          ["parameter_code", "Short code (IODINE, CTC, PH, MC, AD, ASH, PSD)", "Text"],
+          ["unit", "Unit: %, g/L, mg/g, –", "Text"],
+          ["test_method", "ASTM standard (e.g., ASTM D4607)", "Text"],
+          ["grade_id", "Applicable grade (or All)", "Dropdown (Grade Master)"],
+          ["min_value", "Minimum acceptable value (if applicable)", "Decimal"],
+          ["max_value", "Maximum acceptable value (if applicable)", "Decimal"],
+          ["alert_threshold", "Alert if value within X% of limit", "Decimal"],
+          ["is_critical", "Critical parameter? Yes / No", "Boolean"],
+          ["status", "Active / Inactive", "Toggle"],
+        ]),
+        ...spacer(1),
+        h2("16.8 Supplier Master"),
+        fieldTable([
+          ["supplier_id", "Auto-generated supplier ID", "Auto"],
+          ["supplier_name", "Supplier / trader name", "Text"],
+          ["supplier_type", "Direct Farmer / Trader / Company", "Dropdown"],
+          ["contact_person", "Primary contact name", "Text"],
+          ["phone", "Phone number", "Text"],
+          ["email", "Email address", "Email"],
+          ["address", "Full postal address", "Textarea"],
+          ["state", "State (e.g., Tamil Nadu, Kerala)", "Dropdown"],
+          ["gst_number", "Supplier GST number", "Text"],
+          ["shell_quality_rating", "Average quality rating (1–5)", "Auto-calc / Manual"],
+          ["active_status", "Active / Inactive", "Toggle"],
+        ]),
+        ...spacer(1),
+        h2("16.9 Customer Master"),
+        fieldTable([
+          ["customer_id", "Auto-generated customer ID", "Auto"],
+          ["customer_name", "Buyer / company name", "Text"],
+          ["customer_country", "Country of buyer", "Dropdown (Country list)"],
+          ["customer_type", "Export / Domestic", "Dropdown"],
+          ["contact_person", "Primary contact name", "Text"],
+          ["phone", "Phone / WhatsApp", "Text"],
+          ["email", "Email address", "Email"],
+          ["address", "Full address", "Textarea"],
+          ["preferred_grades", "Grade preferences (multi-select)", "Multi-select (Grade Master)"],
+          ["container_type", "Preferred container (20ft / 40ft)", "Dropdown"],
+          ["payment_terms", "Payment terms (e.g., 30 days LC)", "Text"],
+          ["incoterms", "FOB / CIF / CFR etc.", "Dropdown"],
+          ["active_status", "Active / Inactive", "Toggle"],
+        ]),
+        ...spacer(1),
+        h2("16.10 Employee / Chemist Master"),
+        fieldTable([
+          ["employee_id", "Auto-generated employee ID", "Auto"],
+          ["employee_name", "Full name", "Text"],
+          ["designation", "Role (Chemist, Kiln Incharge, Operator, etc.)", "Dropdown"],
+          ["department", "Department (QC, Production, Store, HR)", "Dropdown"],
+          ["kiln_assigned", "Kiln I / Kiln II / Both (for kiln staff)", "Multi-select"],
+          ["shift_preference", "Preferred shift (A/B/C)", "Dropdown"],
+          ["phone", "Mobile number", "Text"],
+          ["email", "Email address", "Email"],
+          ["joining_date", "Date of joining", "Date"],
+          ["status", "Active / On Leave / Inactive", "Dropdown"],
+        ]),
+        ...spacer(1),
+        h2("16.11 Process Parameter Limits Master"),
+        fieldTable([
+          ["param_limit_id", "Auto ID", "Auto"],
+          ["kiln_id", "Kiln I / Kiln II / Both", "Dropdown (Kiln Master)"],
+          ["parameter", "T1, T2, T3, T4, Steam Pressure, Feed Rate, DSCG", "Dropdown"],
+          ["min_value", "Minimum acceptable value", "Number"],
+          ["max_value", "Maximum acceptable value", "Number"],
+          ["alert_value", "Alert threshold (warn before out-of-range)", "Number"],
+          ["unit", "°C / kg/min / kg/rev / bar", "Text"],
+          ["remarks", "Notes on parameter control", "Textarea"],
+        ]),
+        ...spacer(1),
+        h2("16.12 Re-Rotation Rules Master"),
+        fieldTable([
+          ["rule_id", "Auto ID", "Auto"],
+          ["cycle_days_min", "Minimum days in cycle (default: 1)", "Number"],
+          ["cycle_days_max", "Maximum days before re-rotation required (default: 28)", "Number"],
+          ["non_carbonized_pct_trigger", "% of batch that triggers re-rotation (e.g., 10%)", "Decimal"],
+          ["carry_forward_formula", "New Available = New GRN + Previous Re-rotation Balance", "Info Text"],
+          ["alert_on_accumulation", "Alert if re-rotation balance exceeds X kg", "Number"],
+          ["auto_add_to_next_grn", "Auto-add re-rotation balance to next GRN entry?", "Boolean"],
+        ]),
+        ...spacer(1),
+        h2("16.13 Notification & Alert Master"),
+        fieldTable([
+          ["alert_id", "Auto ID", "Auto"],
+          ["alert_name", "Alert name (e.g., Out-of-Spec CTC, Low Inventory)", "Text"],
+          ["alert_type", "Out-of-Spec / Low Stock / Pending Approval / System", "Dropdown"],
+          ["module", "Which module triggers this alert", "Dropdown"],
+          ["condition", "Trigger condition (e.g., CTC < 40%, stock < 50 bags)", "Text / Rule Builder"],
+          ["notify_roles", "Roles to notify (Plant Manager, Chemist etc.)", "Multi-select (Role Master)"],
+          ["notification_channel", "In-app / Email / SMS / WhatsApp", "Multi-select"],
+          ["is_active", "Active / Inactive", "Toggle"],
+        ]),
+        ...spacer(1),
+        h2("16.14 Bag Tag Template Master"),
+        fieldTable([
+          ["template_id", "Auto ID", "Auto"],
+          ["template_name", "Template name (e.g., Orange GRN Tag, Yellow Kiln Tag)", "Text"],
+          ["tag_color", "Physical tag color description", "Text"],
+          ["tag_type", "GRN / Kiln / Finished / QC Sample", "Dropdown"],
+          ["fields_to_print", "Fields printed on tag (select from field list)", "Multi-select"],
+          ["include_qr_code", "Include QR code on tag? Yes / No", "Boolean"],
+          ["include_barcode", "Include 1D barcode on tag? Yes / No", "Boolean"],
+          ["tag_size_mm", "Physical tag dimensions (e.g., 80x60 mm)", "Text"],
+          ["font_size", "Font size for printed fields", "Number"],
+          ["printer_format", "Zebra / Inkjet / Laser", "Dropdown"],
+        ]),
+        ...spacer(1),
+
+        // ── 17. CONCLUSION ─────────────────────────────────────
+        pageBreak(),
+        h1("17. System Summary & Conclusion"),
+        h2("17.1 System Coverage"),
+        multiTable(
+          ["Category", "Coverage"],
+          [
+            ["Raw Material", "GRN entry, lot tracking, re-rotation carry-forward, supplier management"],
+            ["Production", "Kiln I & II logs, feed/discharge, destone, granulation, activation process"],
+            ["Quality Control", "Charcoal & GAC lab tests, spec comparison, QC dashboard, out-of-spec alerts"],
+            ["Traceability", "QR/barcode bag tag from raw shell (GTRN/UTRN) to export container"],
+            ["Dispatch & Export", "Container-wise dispatch, CoA auto-generation, vessel and BL tracking"],
+            ["Inventory", "Grade-wise, lot-wise real-time stock with minimum stock alerts"],
+            ["HR & Admin", "Employee, attendance, leave, payroll, asset management"],
+            ["Reporting", "Production, quality, dispatch, yield, re-rotation, out-of-spec analysis"],
+            ["Security", "Role-based access control, audit logs, session management"],
+            ["Masters", "Grade, kiln, shift, customer, supplier, lot format, parameter limits, bag tag templates"],
+          ],
+          [2500, 6860]
+        ),
+        ...spacer(1),
+        h2("17.2 Technology Recommendations"),
+        fieldTable([
+          ["Frontend", "React.js with Tailwind CSS — for responsive table entry forms", "Recommended"],
+          ["Backend", "Node.js / Laravel — RESTful API", "Recommended"],
+          ["Database", "PostgreSQL — for relational production data", "Recommended"],
+          ["QR / Barcode", "QRCode.js (frontend) + ZXing (scanner support)", "Recommended"],
+          ["PDF Generation", "Puppeteer / wkhtmltopdf — for CoA and bag tag PDF", "Recommended"],
+          ["Hosting", "AWS / Azure / Digital Ocean (Indian region)", "Recommended"],
+          ["Mobile App", "React Native — for plant floor data entry and QR scanning", "Optional"],
+          ["Barcode Printer", "Zebra ZD420 / ZD620 — for bag tag printing", "Hardware Recommendation"],
+        ]),
+        ...spacer(1),
+        h2("17.3 Implementation Phases"),
+        multiTable(
+          ["Phase", "Modules", "Duration"],
+          [
+            ["Phase 1 – Core Production", "GRN, Kiln Log, Feed/Discharge, Re-Rotation", "6–8 weeks"],
+            ["Phase 2 – Quality & Destone", "Destone, Granulation, Charcoal Lab Test, GAC Lab Test", "4–6 weeks"],
+            ["Phase 3 – Traceability", "QR Code Generation, Bag Tag Printing, Lot Traceability", "3–4 weeks"],
+            ["Phase 4 – Dispatch & CoA", "Inventory, Dispatch, CoA Auto-generation", "4–5 weeks"],
+            ["Phase 5 – HR & Reports", "HR modules, Reports, Dashboard, Analytics", "4–5 weeks"],
+            ["Phase 6 – Admin & Config", "Master Config, User Roles, Notifications, Audit Log", "2–3 weeks"],
+          ],
+          [1500, 5000, 2860]
+        ),
+        ...spacer(2),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          border: {
+            top: { style: BorderStyle.THICK, size: 8, color: GREEN },
+            bottom: { style: BorderStyle.THICK, size: 8, color: GREEN },
+          },
+          children: [new TextRun({ text: "Austro Carbon Private Limited  |  Nattathi P.O, Sawyerpuram, Thoothukudi – 628 751  |  www.austrocarbon.net  |  CONFIDENTIAL", size: 16, font: "Arial", color: GREEN })],
+          spacing: { before: 200, after: 200 },
+        }),
+      ],
+    },
+  ],
+});
+
+Packer.toBuffer(doc).then(buffer => {
+  fs.writeFileSync('/mnt/user-data/outputs/Austro_Carbon_ERP_Documentation_v3.docx', buffer);
+  console.log('Done!');
+}).catch(e => { console.error(e); process.exit(1); });

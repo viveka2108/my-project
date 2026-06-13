@@ -1,59 +1,162 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Austro Carbon ERP
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Austro Carbon ERP is a Laravel-based internal operations system for Austro Carbon Private Limited. This project models the coconut shell activated carbon workflow from raw material receipt through kiln processing, quality testing, grading, granulation, inventory, dispatch, reporting, and master-data administration.
 
-## About Laravel
+The repository also includes a documentation generator script in `schema.json` that builds the ERP project documentation as a `.docx` file.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Project Scope
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+This ERP is designed around the plant workflow described in the project documentation:
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+- GRN entry for raw shell receipt
+- Kiln process logging
+- QC and chemist test entry
+- Destone grading and output tracking
+- Granulation bag-wise production entry
+- Inventory and traceability views
+- Dispatch planning and CoA-oriented workflow
+- Reports and dashboard KPIs
+- Master configuration screens
 
-## Learning Laravel
+## Current Modules
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+The application currently exposes these main modules through `routes/web.php`:
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+- `Login`
+- `Dashboard`
+- `Process Flow`
+- `GRN Entry`
+- `Kiln Log`
+- `Lab Test`
+- `Destone`
+- `Granulation`
+- `Inventory`
+- `Dispatch & CoA`
+- `Reports`
+- `Master Menu`
 
-## Laravel Sponsors
+## Role Views
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+The login screen and sidebar currently support role-based access previews for:
 
-### Premium Partners
+- Plant Manager
+- Supervisor
+- Chemist / QC
+- Destone Operator
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+## Technology Stack
 
-## Contributing
+- Laravel
+- Blade templates
+- Custom CSS in `public/css/erp.css`
+- Session-backed workflow data for several modules
+- PHP controllers for each operational area
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+## Project Structure
 
-## Code of Conduct
+Key files and directories:
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+- `routes/web.php`
+  Defines login, role switching, and ERP module routes.
+- `app/Http/Controllers`
+  Contains controllers for auth, dashboard, workflow, GRN, kiln, QC, destone, granulation, inventory, dispatch, reports, and masters.
+- `resources/views/auth/login.blade.php`
+  Custom branded login page.
+- `resources/views/layout/app.blade.php`
+  Shared ERP layout and navigation shell.
+- `public/css/erp.css`
+  Main UI styling for login and module screens.
+- `schema.json`
+  Node-based script that generates the formal ERP project documentation docx.
 
-## Security Vulnerabilities
+## About `schema.json`
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+Despite the filename, `schema.json` is not plain JSON. It is a JavaScript document generator script using the `docx` package.
 
-## License
+It includes:
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+- project overview
+- production flow definition
+- user roles
+- module documentation
+- master data definitions
+- reports and KPI coverage
+- implementation recommendations
+
+It writes the generated documentation to:
+
+`/mnt/user-data/outputs/Austro_Carbon_ERP_Documentation_v3.docx`
+
+## Local Setup
+
+1. Install PHP dependencies:
+
+```bash
+composer install
+```
+
+2. Install frontend dependencies:
+
+```bash
+npm install
+```
+
+3. Create environment file:
+
+```bash
+cp .env.example .env
+```
+
+4. Generate application key:
+
+```bash
+php artisan key:generate
+```
+
+5. Start the Laravel server:
+
+```bash
+php artisan serve
+```
+
+6. If needed, run Vite during development:
+
+```bash
+npm run dev
+```
+
+## Documentation Generation
+
+If you want to generate the ERP project documentation from `schema.json`, run it with Node:
+
+```bash
+node schema.json
+```
+
+Make sure the required package is available in your environment:
+
+- `docx`
+
+If the output path needs to be local to this repository, update the `fs.writeFileSync(...)` destination inside `schema.json`.
+
+## Current Application Notes
+
+- Several modules use session storage for in-progress demo data.
+- The UI is customized for Austro branding and plant workflow terminology.
+- The login page supports role-based background image switching.
+- The documentation content in `schema.json` is broader than the currently implemented UI, so some future modules are documented before full implementation.
+
+## Recommended Next Improvements
+
+- Move `schema.json` to a clearer filename such as `generate-docs.js`
+- Add database migrations for production data persistence
+- Add seeders for roles, grades, kilns, and master records
+- Add feature tests for login and module flows
+- Add a dedicated `docs/` folder for generated and maintained project documentation
+
+## Company Context
+
+- Company: Austro Carbon Private Limited
+- Domain: Coconut shell activated carbon manufacturing
+- Focus: Production control, quality assurance, inventory traceability, and dispatch workflow digitization
+
